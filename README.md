@@ -1,3 +1,9 @@
+# Jarvis · Local Windows edition
+
+[Start here — local setup, voice enrollment, commands and limitations](LOCAL.md). Use run.bat. Ollama is the default. The previous Gemini instructions below are historical.
+
+---
+
 # JARVIS-6 v6 — Gemini Local-First Voice Agent
 
 A local-first Windows voice assistant with an offline wake word, local speech-to-text, local Kokoro speech synthesis, local memory/tools, a visible browser agent, screen vision through Gemini, and a local WebGL HUD.

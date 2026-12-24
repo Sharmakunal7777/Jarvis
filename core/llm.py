@@ -56,7 +56,7 @@ class LLM:
 
     def probe(self):
         try:
-            r = self.client.get("/api/tags", timeout=2)
+            r = self.client.get("/api/tags", timeout=45)
             self.models = [m["name"] for m in r.raise_for_status().json()["models"]]
             self.online = self.c["model"] in self.models
         except Exception:

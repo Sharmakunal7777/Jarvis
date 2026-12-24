@@ -10,7 +10,13 @@ def docs_search(query, ctx=None):
     if not rag or not rag.available():
         return "document index unavailable"
     hits = rag.search(query)
-    return "\n\n".join(f"[{h['path']}] {h['text'][:500]}" for h in hits) or "no matches"
+    if not hits:
+        return "No matches. Try 'index my documents' first."
+    excerpts = "\n\n".join(f"[{h['path']}] {h['text'][:500]}" for h in hits)
+    if not ctx["llm"].online:
+        return excerpts
+    sources = list(dict.fromkeys(h["path"] for h in hits))
+    return ctx["llm"].local_answer(query, excerpts) + "\nSources: " + ", ".join(sources)
 
 
 @tool("docs.reindex", "Re-scan the configured folders and rebuild the document index.", {})

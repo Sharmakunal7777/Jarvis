@@ -49,3 +49,51 @@ def camera(question,ctx):
         return analyze(image,question,ctx)
     finally:
         cap.release()
+
+
+@tool("vision.desk","Start local camera monitoring for absence or an open palm.",{},True,True)
+def desk(ctx):
+    import threading
+    o = ctx["orchestrator"]
+    if o.camera_worker and o.camera_worker.is_alive():
+        return "Desk mode is already active."
+    o.camera_stop.clear()
+    o.camera_worker = threading.Thread(target=monitor,args=(o.camera_stop,),daemon=True)
+    o.camera_worker.start()
+    return "Starting the camera. Say stop desk mode to end monitoring."
+
+
+def monitor(stop):
+    from core.bus import BUS
+    from tools.workstation import media
+    cap = None
+    try:
+        import cv2
+        import mediapipe as mp
+        options = mp.tasks.vision.GestureRecognizerOptions(
+            base_options=mp.tasks.BaseOptions(model_asset_path="models/gesture.task"))
+        face = cv2.CascadeClassifier(cv2.data.haarcascades+"haarcascade_frontalface_default.xml")
+        cap = cv2.VideoCapture(0)
+        seen, absent, palm = False, 0, 0
+        with mp.tasks.vision.GestureRecognizer.create_from_options(options) as detector:
+            BUS.emit("notice","Camera on · say stop desk mode to end.")
+            while not stop.wait(.3):
+                ok, frame = cap.read()
+                if not ok:
+                    raise RuntimeError("No camera frames")
+                frame = cv2.resize(frame,(480,320))
+                if len(face.detectMultiScale(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY),1.2,5)):
+                    seen, absent = True, 0
+                elif seen:
+                    absent += 1
+                img = mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB))
+                hands = detector.recognize(img).gestures
+                palm = palm+1 if hands and hands[0][0].category_name=="Open_Palm" else 0
+                if absent==30 or palm==3:
+                    BUS.emit("notice",media("pause"))
+    except Exception as exc:
+        BUS.emit("notice","Desk mode unavailable: "+str(exc))
+    finally:
+        if cap is not None:
+            cap.release()
+        BUS.emit("tool","Camera off")

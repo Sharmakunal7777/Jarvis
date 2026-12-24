@@ -44,6 +44,8 @@ class Orchestrator:
         self.follow_until = 0
         self.follow_after = 0
         self.last = None
+        self.camera_stop = threading.Event()
+        self.camera_worker = None
 
     def set_state(self, state):
         self.state = state
@@ -131,7 +133,10 @@ class Orchestrator:
         context = self.history[typed][-6:]
         if not typed and not (self.speaker and self.speaker.is_owner(privileged=True)):
             context = []
-        messages = [{"role": "system", "content": SYSTEM}] + context + [{"role": "user", "content": text}]
+        system = SYSTEM
+        if self.speaker and not typed and self.speaker.is_owner(privileged=True):
+            system += "\nPreferences: " + self.memory.block_text()[:900]
+        messages = [{"role": "system", "content": system}] + context + [{"role": "user", "content": text}]
         schemas = [s for s in registry.schemas() if s["function"]["name"] in allowed]
         reply = ""
         for kind, data in self.llm.chat_stream(messages, tools=schemas or None):
@@ -169,6 +174,8 @@ class Orchestrator:
                     reply = "I'm listening."
                 if not reply or token.is_set():
                     continue
+                if self.state == "confirm":
+                    self.set_state("working")
                 self.last = {"question": text, "answer": reply}
                 BUS.emit("reply", reply, elapsed=round(time.perf_counter()-start, 2))
                 if text and self.state == "thinking":

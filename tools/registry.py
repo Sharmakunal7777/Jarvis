@@ -40,9 +40,8 @@ def call(name, args, ctx):
     restricted = t.get("privileged") or name in (ctx or {}).get("config", {}).get("safety", {}).get("owner_only", [])
     if restricted:
         spk = (ctx or {}).get("speaker")
-        if not ctx.get('approved_keyboard') and (spk is None or not spk.is_owner(privileged=True)):
-            BUS.emit("voice", f"REFUSED {name}: speaker match {spk.last_score:.2f} below "
-                              f"{spk.privileged_threshold}")
+        if not (ctx or {}).get('approved_keyboard') and (spk is None or not spk.is_owner(privileged=True)):
+            BUS.emit("voice", f"REFUSED {name}: no verified voice")
             return ("refused: that command is restricted to the enrolled operator and this voice "
                     "did not match the voiceprint")
     if not isinstance(args, dict) or set(args) - t["schema"]["function"]["parameters"]["properties"].keys():
@@ -193,5 +192,4 @@ def snap(stream="jarvis", ctx=None):
     cfg = ctx["config"]["tools"]["snapcast"]
     if not cfg["enabled"]:
         return "snapcast disabled in config.yaml"
-    BUS.emit("tool", f"snapcast broadcast on '{stream}' (NTP-synced)")
-    return "broadcasting"
+    return "Snapcast transport is not installed."

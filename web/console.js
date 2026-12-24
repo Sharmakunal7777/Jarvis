@@ -35,7 +35,7 @@ async function refresh(){
         statusData=d;
         if(d.demo){put('#link','Demo mode');return}
         put('#link','Local session');
-        put('#model',d.online?'Llama 3.2 · 3B':'Ollama offline');
+        put('#model',d.online?'Llama 3.2 · 3B':'Waiting for Ollama');
         put('#device',d.device.toUpperCase());
         put('#mic',d.muted?'Microphone off':d.mic||d.error||'Opening microphone…');
         put('#owner',d.enrolled?'Enrolled':'Not enrolled');

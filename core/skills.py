@@ -49,6 +49,11 @@ def route(text, ctx):
         return time.strftime("Today is %A, %B %d.")
     if t in ("hi", "hello", "hey", "are you there", "are you listening", "yes"):
         return "I'm here. What can I do for you?"
+    if t == "start desk mode":
+        return "vision.desk", {}
+    if t == "stop desk mode":
+        ctx.camera_stop.set()
+        return "Desk mode stopped."
     if t in ("cancel", "stop", "quiet", "shut up"):
         ctx.cancel()
         return ""
