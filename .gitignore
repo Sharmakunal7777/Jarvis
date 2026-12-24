@@ -13,3 +13,10 @@ data/live_sft.jsonl
 data/live_dpo.jsonl
 models/*.onnx
 models/*.bin
+
+.runtime/
+.vscode/*.local.json
+data/*
+models/*
+!models/README.txt
+*.log

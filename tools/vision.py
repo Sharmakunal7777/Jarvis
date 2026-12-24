@@ -1,27 +1,51 @@
-"""Local screen capture + Gemini vision inspection."""
-from pathlib import Path
-import base64, mimetypes
+"""One-shot Windows OCR. Images stay in memory."""
+import asyncio
+import io
+from PIL import Image, ImageGrab
 from tools.registry import tool
-from core.bus import BUS
+from tools.workstation import S
 
 
-def _capture(path):
-    import pyautogui
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    pyautogui.screenshot(path)
-    return path
+async def read(image):
+    from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat, BitmapAlphaMode
+    from winrt.windows.security.cryptography import CryptographicBuffer
+    from winrt.windows.media.ocr import OcrEngine
+    engine = OcrEngine.try_create_from_user_profile_languages()
+    if not engine:
+        return "Install a Windows OCR language pack."
+    image.thumbnail((3000,3000))
+    buf = CryptographicBuffer.create_from_byte_array(bytearray(image.convert("RGBA").tobytes("raw","BGRA")))
+    bmp = SoftwareBitmap.create_copy_from_buffer(buf, BitmapPixelFormat.BGRA8, *image.size, BitmapAlphaMode.IGNORE)
+    return (await engine.recognize_async(bmp)).text
 
 
-@tool("vision.analyze_screen", "Capture the current desktop and ask Gemini what is visible, including UI elements, errors, text and layout.",
-      {"question": {"type": "string", "required": False}}, privileged=True)
-def analyze_screen(question="Describe the current screen and identify actionable UI elements, visible errors, and the next useful step.", ctx=None):
-    if not (ctx or {}).get("config", {}).get("tools", {}).get("vision", {}).get("enabled", True):
-        return "screen vision disabled in config.yaml"
-    path = (ctx or {}).get("config", {}).get("tools", {}).get("vision", {}).get("screenshot_path", "data/screen.png")
-    path = _capture(path)
-    llm = (ctx or {}).get("llm")
-    if llm is None:
-        return f"screen captured at {path}; vision brain unavailable"
-    result = llm.analyze_image(path, question)
-    BUS.emit("vision", result[:500])
-    return result[:8000]
+def analyze(image,question,ctx):
+    text = asyncio.run(read(image))
+    if not text:
+        return "No text detected."
+    if question.lower().startswith(("read","scan")) or not ctx["llm"].online:
+        return text[:3500]
+    return ctx["llm"].local_answer(question,text)
+
+
+@tool("vision.analyze_screen","Read or explain visible text locally.",{"question":S},privileged=True)
+def screen(question,ctx):
+    return analyze(ImageGrab.grab(),question,ctx)
+
+
+@tool("vision.camera","Read a document or identify an object.",{"question":S},True,True)
+def camera(question,ctx):
+    import cv2
+    cap = cv2.VideoCapture(0)
+    try:
+        ok, frame = cap.read()
+        if not ok:
+            return "Camera unavailable."
+        image = Image.fromarray(cv2.cvtColor(frame,cv2.COLOR_BGR2RGB))
+        if question.lower().startswith(("identify","what")):
+            buf = io.BytesIO()
+            image.save(buf,"JPEG")
+            return ctx["llm"].local_answer(question,model=ctx["llm"].c["vision_model"],image=buf.getvalue())
+        return analyze(image,question,ctx)
+    finally:
+        cap.release()

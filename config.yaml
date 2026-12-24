@@ -1,22 +1,22 @@
 # JARVIS-6 — local voice assistant for RTX 3050 6GB / Ryzen 5 7235HS
 audio:
-  input_device: 1        # null = system default
+  input_device: null        # null = system default
   sample_rate: 16000
   frame_ms: 20
   vad_aggressiveness: 2       # webrtc fallback only
   vad_threshold: 0.5          # Silero VAD speech probability (CPU / ONNX)
-  silence_ms_to_endpoint: 550
+  silence_ms_to_endpoint: 820
 
 wakeword:
   enabled: true
   always_on: true             # armed 24/7, including while Jarvis is speaking (barge-in)
   model: "hey_jarvis"         # built-in openWakeWord INT8 CNN — fires on "jarvis" / "hey jarvis"
   custom_model_path: null     # e.g. models/jarvis.onnx after training/train_wakeword.py
-  threshold: 0.5
+  threshold: 0.36
   vad_gate: 0.3               # Silero pre-gate: kills false positives from TV / typing
-  follow_up_seconds: 8        # keep listening this long after a reply — no wake word needed
+  follow_up_seconds: 5        # keep listening this long after a reply — no wake word needed
   manual_button: true
-  clap_to_wake: true
+  clap_to_wake: false
   clap_min_gap_ms: 120
   clap_max_gap_ms: 700
   clap_cooldown_ms: 1200
@@ -32,22 +32,23 @@ speaker_id:
 stt:
   engine: faster-whisper
   model: small              # ~1.5 GB VRAM with int8_float16
-  device: cpu
-  compute_type: int8
+  device: auto
+  compute_type: int8_float16
+  beam_size: 5
   language: null                 # null = auto-detect English / Hindi / Hinglish
   first_partial_routing: true   # dispatch partials to the LLM early
 
 llm:
-  backend: gemini           # gemini | ollama
+  backend: ollama           # gemini | ollama
   api_key_env: GEMINI_API_KEY
-  model: gemini-2.5-flash   # stable Gemini model; change to another API-supported model if desired
+  model: llama3.2:3b-instruct-q4_K_M
+  coding_model: qwen2.5-coder:7b
+  vision_model: moondream
+  base_url: http://127.0.0.1:11434
+  num_ctx: 3072
   temperature: 0.4
   max_output_tokens: 1024
-  timeout_seconds: 90
-  # Optional local fallback:
-  # base_url: http://127.0.0.1:11434
-  # num_ctx: 4096
-  # num_gpu_layers: 999
+  timeout_seconds: 240
 
 tts:
   engine: kokoro            # Kokoro-82M ONNX, <0.5 GB VRAM
@@ -59,6 +60,7 @@ tts:
 
 memory:
   db_path: data/chroma
+  save_history: false  # opt in to archiving normal conversations
   core_blocks_path: data/core_memory.json
   recall_path: data/recall.sqlite3
   archival_top_k: 4
@@ -77,15 +79,15 @@ tools:
   browser:
     enabled: true
     headless: false
-    channel: null
+    channel: msedge
     timeout_ms: 15000
   vision:
     enabled: true
-    model: gemini-2.5-flash
+    model: windows-ocr
     screenshot_path: data/screen.png
 
 safety:
-  # any tool listed here pauses and waits for a spoken "yes"
+  # Sensitive actions require explicit approval in the local HUD.
   # owner_only tools are refused outright unless the live voice matches the voiceprint
   owner_only:
     - system.power
@@ -106,15 +108,30 @@ safety:
     - memory.core_append
     - memory.archival_search
     - memory.recall_search
+    - fs.delete
+    - docs.search
+    - docs.reindex
+    - homeassistant.call_service
+    - system.processes
+    - reminder.list
   confirm_before:
     - system.power
     - system.kill
     - fs.delete
     - desktop.run_command
     - homeassistant.call_service
+    - fs.write
+    - files.open
+    - desktop.hotkey
+    - desktop.click
+    - desktop.type_text
+    - desktop.screenshot
+    - browser.type
+    - browser.press
+    - browser.click
 
 compute:
-  # Gemini reasoning is cloud-side; local GPU is reserved for speech recognition.
+  # Ollama and Whisper share the GPU when there is room.
   cpu: [silero_vad, wakeword_cnn, kokoro_tts, speaker_encoder, browser]
   gpu: [faster_whisper_int8]
   reserved_vram_gb: 1.5
@@ -136,18 +153,17 @@ rag:
   top_k: 5
   max_file_mb: 2
   roots:
-    - "%USERPROFILE%/Documents"
-    - "%USERPROFILE%/Desktop"
+    - data/library
+    - core
+    - tools
 
 proactive:
   enabled: true
-  jobs_path: data/jobs.json
-  routines:                    # spoken automatically, no wake word needed
-    "08:15": "Morning. Say 'jarvis, brief me' whenever you're ready for the day's rundown."
-    "23:30": "It's half eleven — want me to shut the machine down?"
+  jobs_path: data/schedule.json
+  routines: {}
 
 learning:
-  enabled: true
+  enabled: false
   sft_path: data/live_sft.jsonl
   dpo_path: data/live_dpo.jsonl
   min_pairs_before_retrain: 200

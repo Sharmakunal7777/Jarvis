@@ -25,6 +25,7 @@ class Proactive:
         self.path = self.cfg.get("jobs_path", "data/jobs.json")
         self.speak = speak
         self.run_tool = run_tool
+        self.lock = threading.RLock()
         self.jobs: List[Job] = self._load()
         self._stop = threading.Event()
         threading.Thread(target=self._loop, daemon=True).start()
@@ -37,7 +38,10 @@ class Proactive:
 
     def _save(self):
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        json.dump([asdict(j) for j in self.jobs], open(self.path, "w"), indent=2)
+        with self.lock:
+            with open(self.path + ".tmp", "w", encoding="utf8") as f:
+                json.dump([asdict(j) for j in self.jobs], f, indent=2)
+            os.replace(self.path + ".tmp", self.path)
 
     # --- api ---
     def schedule_in(self, seconds: float, text: str, tool=None, args=None):
@@ -51,6 +55,8 @@ class Proactive:
         at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, h, m, 0, 0, 0, -1))
         if at < time.time():
             at += 86400
+        if any(j.repeat_daily and j.text == text and time.strftime("%H:%M", time.localtime(j.at)) == hhmm for j in self.jobs):
+            return
         self.jobs.append(Job(at, text, True, tool, args))
         self._save()
         BUS.emit("proactive", f"daily routine at {hhmm} · {text[:48]}")
@@ -59,7 +65,9 @@ class Proactive:
         return sorted(self.jobs, key=lambda j: j.at)
 
     def cancel_all(self):
-        self.jobs.clear(); self._save()
+        with self.lock:
+            self.jobs.clear()
+            self._save()
 
     # --- loop ---
     def _loop(self):
@@ -78,6 +86,8 @@ class Proactive:
                     if job.repeat_daily:
                         job.at += 86400
                     else:
-                        self.jobs.remove(job)
+                        with self.lock:
+                            if job in self.jobs:
+                                self.jobs.remove(job)
                     self._save()
             time.sleep(1.0)

@@ -19,12 +19,7 @@ class Memory:
         self.db = sqlite3.connect(m["recall_path"], check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS recall(ts REAL, role TEXT, text TEXT)")
         self.db.commit()
-        try:
-            import chromadb
-            self.chroma = chromadb.PersistentClient(path=m["db_path"]).get_or_create_collection("archival")
-        except Exception as e:  # archival is optional
-            BUS.emit("mem", f"archival disabled: {e}")
-            self.chroma = None
+        self.path = m['db_path']
 
     # --- core memory (self-editable by the model) ---
     def core_memory_replace(self, block: str, value: str):
@@ -58,16 +53,14 @@ class Memory:
 
     # --- archival ---
     def archival_insert(self, text: str):
-        if not self.chroma:
-            return "archival unavailable"
-        self.chroma.add(documents=[text], ids=[str(time.time_ns())])
-        BUS.emit("mem", "archival_insert(1 chunk)")
-        return "ok"
+        from core.rag import collection, encoder
+        collection(self.path,"local_memory").add(documents=[text],ids=[str(time.time_ns())],
+                                                 embeddings=encoder().encode([text]).tolist())
 
-    def archival_search(self, query: str):
-        if not self.chroma:
+    def archival_search(self, query):
+        from core.rag import collection, encoder
+        db = collection(self.path,"local_memory")
+        if not db.count():
             return []
-        res = self.chroma.query(query_texts=[query], n_results=self.top_k)
-        docs = (res.get("documents") or [[]])[0]
-        BUS.emit("mem", f"archival_search('{query}') → {len(docs)} chunks")
-        return docs
+        return db.query(query_embeddings=encoder().encode([query]).tolist(),
+                        n_results=min(self.top_k,db.count()))["documents"][0]

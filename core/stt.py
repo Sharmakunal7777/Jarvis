@@ -1,45 +1,51 @@
-"""faster-whisper small, CPU int8 — avoids CUDA/cuBLAS dependency."""
-from faster_whisper import WhisperModel
+"""Multilingual Whisper, local weights only. Prefer CUDA with CPU recovery."""
+import os
+from pathlib import Path
 from core.bus import BUS
 
 
 class STT:
-    def __init__(self, cfg: dict):
-        s = cfg["stt"]
-        self.cfg = s
+    def __init__(self, cfg):
+        self.cfg = cfg["stt"]
+        self.model = None
+        self.device = "standby"
+        cuda = Path.home() / "AppData/Local/Programs/Ollama/lib/ollama/cuda_v12"
+        if os.name == "nt" and cuda.is_dir():
+            self.dll = os.add_dll_directory(str(cuda))
+            os.environ["PATH"] = str(cuda) + os.pathsep + os.environ["PATH"]
 
-        # Force CPU mode so Faster-Whisper does not require CUDA/cuBLAS DLLs.
-        device = "cpu"
-        compute_type = "int8"
+    def load(self, cpu=False):
+        import ctranslate2
+        from faster_whisper import WhisperModel
+        gpu = not cpu and self.cfg["device"] != "cpu" and ctranslate2.get_cuda_device_count()
+        self.device = "cuda" if gpu else "cpu"
+        self.model = WhisperModel(self.cfg["model"], device=self.device,
+                                  compute_type=self.cfg["compute_type"] if gpu else "int8",
+                                  cpu_threads=4, local_files_only=True)
+        BUS.emit("stt_device", self.device)
 
-        BUS.emit(
-            "stt",
-            f"loading faster-whisper {s['model']} on {device} ({compute_type})"
-        )
-
-        self.model = WhisperModel(
-            s["model"],
-            device=device,
-            compute_type=compute_type,
-        )
-
-    def transcribe(self, audio, on_partial=None) -> str:
-        segments, _info = self.model.transcribe(
-            audio,
-            language=self.cfg.get("language") or None,
-            beam_size=1,
-            vad_filter=True,
-            condition_on_previous_text=False,
-        )
-
-        text = ""
-        for seg in segments:
-            text += seg.text
-
-            if on_partial and self.cfg.get("first_partial_routing"):
-                on_partial(text.strip())
-                BUS.emit("stt", f'partial → "{text.strip()}"')
-
-        text = text.strip()
-        BUS.emit("stt", f'final → "{text}"')
-        return text
+    def transcribe(self, audio, on_partial=None):
+        for attempt in range(2):
+            try:
+                if self.model is None:
+                    self.load(cpu=bool(attempt))
+                segments, info = self.model.transcribe(
+                    audio, language=self.cfg.get("language") or None,
+                    condition_on_previous_text=False, beam_size=self.cfg.get("beam_size", 5),
+                    vad_filter=False, no_speech_threshold=0.55,
+                    hotwords="Jarvis, VS Code, Python, GitHub, build, read, Ollama"
+                )
+                text = ""
+                for seg in segments:
+                    if seg.no_speech_prob > 0.8 and seg.avg_logprob < -0.65:
+                        continue
+                    text += seg.text
+                    BUS.emit("partial", text.strip())
+                    if on_partial:
+                        on_partial(text.strip())
+                return text.strip()
+            except RuntimeError:
+                if self.device != "cuda" or attempt:
+                    raise
+                BUS.emit("notice", "CUDA unavailable. Retrying on the CPU.")
+                self.model = None

@@ -13,6 +13,7 @@ class WakeWord:
         self.name = str(w.get("model", "hey_jarvis"))
         self.custom = w.get("custom_model_path")
         self.model = None
+        self._frames = bytearray()
 
         if not self.enabled:
             return
@@ -69,7 +70,11 @@ class WakeWord:
     def detect(self, frame: bytes) -> float:
         if not self.enabled or self.model is None:
             return 0.0
-        pcm = np.frombuffer(frame, dtype=np.int16)
+        self._frames.extend(frame)
+        if len(self._frames) < 2560:  # one 80 ms feature window
+            return 0.0
+        pcm = np.frombuffer(bytes(self._frames[:2560]), dtype=np.int16)
+        del self._frames[:2560]
         scores = self.model.predict(pcm)
         return float(max(scores.values())) if scores else 0.0
 

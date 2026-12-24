@@ -12,9 +12,9 @@ class AudioInput:
         self.vad = VAD(cfg)   # Silero on CPU
         self.silence_frames = a["silence_ms_to_endpoint"] // a["frame_ms"]
         self.device = a["input_device"]
-        self.q: "queue.Queue[bytes]" = queue.Queue()
+        self.q: "queue.Queue[bytes]" = queue.Queue(maxsize=120)
         self._stream = None
-        w = a
+        self.name = None
         self.clap_enabled = bool(cfg.get("wakeword", {}).get("clap_to_wake", False))
         self.clap_min_gap = cfg.get("wakeword", {}).get("clap_min_gap_ms", 120) / 1000.0
         self.clap_max_gap = cfg.get("wakeword", {}).get("clap_max_gap_ms", 700) / 1000.0
@@ -25,13 +25,15 @@ class AudioInput:
 
     def start(self):
         def cb(indata, frames, t, status):
-            self.q.put(bytes(indata))
+            if not self.q.full():
+                self.q.put_nowait(bytes(indata))
 
         self._stream = sd.RawInputStream(
             samplerate=self.rate, blocksize=self.frame, dtype="int16",
             channels=1, callback=cb, device=self.device,
         )
         self._stream.start()
+        self.name = sd.query_devices(self._stream.device, 'input')['name']
         BUS.emit("sys", f"audio input open @ {self.rate} Hz")
 
     def frames(self):
@@ -67,23 +69,11 @@ class AudioInput:
             self._noise_floor = self._noise_floor * 0.98 + rms * 0.02
         return False
 
-    def record_utterance(self, max_seconds: float = 15.0):
-        """Collect frames until the VAD reports sustained silence."""
-        collected, quiet, spoke = [], 0, False
-        limit = int(max_seconds * self.rate / self.frame)
-        for i, f in enumerate(self.frames()):
-            collected.append(f)
-            voiced = self.vad.is_speech(f)
-            spoke = spoke or voiced
-            quiet = 0 if voiced else quiet + 1
-            BUS.emit("level", "", value=self.level(f))
-            if spoke and quiet >= self.silence_frames:
-                break
-            if i >= limit:
-                break
-        pcm = b"".join(collected)
-        return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-
     def close(self):
         if self._stream:
-            self._stream.stop(); self._stream.close()
+            self._stream.stop()
+            self._stream.close()
+            self._stream = None
+        self.name = None
+        while not self.q.empty():
+            self.q.get_nowait()

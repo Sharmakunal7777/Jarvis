@@ -12,7 +12,7 @@ def tool(name, description, params, destructive=False, privileged=False):
             "type": "function",
             "function": {"name": name, "description": description, "parameters": {
                 "type": "object",
-                "properties": params,
+                "properties": {k: {a: b for a,b in v.items() if a != "required"} for k,v in params.items()},
                 "required": [k for k, v in params.items() if v.get("required", True)],
             }},
         }}
@@ -40,11 +40,13 @@ def call(name, args, ctx):
     restricted = t.get("privileged") or name in (ctx or {}).get("config", {}).get("safety", {}).get("owner_only", [])
     if restricted:
         spk = (ctx or {}).get("speaker")
-        if spk is not None and not spk.is_owner(privileged=True):
+        if not ctx.get('approved_keyboard') and (spk is None or not spk.is_owner(privileged=True)):
             BUS.emit("voice", f"REFUSED {name}: speaker match {spk.last_score:.2f} below "
                               f"{spk.privileged_threshold}")
             return ("refused: that command is restricted to the enrolled operator and this voice "
                     "did not match the voiceprint")
+    if not isinstance(args, dict) or set(args) - t["schema"]["function"]["parameters"]["properties"].keys():
+        return "error: unexpected arguments"
     try:
         return t["fn"](ctx=ctx, **args)
     except Exception as e:
@@ -62,7 +64,8 @@ def _gui():
 @tool("desktop.launch_app", "Open an application by executable or name on Windows.",
       {"app": {"type": "string", "description": "e.g. notepad, chrome, Code"}})
 def launch_app(app, ctx=None):
-    os.startfile(app) if hasattr(os, "startfile") else subprocess.Popen([app])
+    from tools.workstation import launch
+    launch(app)
     return f"launched {app}"
 
 
@@ -138,6 +141,8 @@ def web_search(query, ctx=None):
 
 @tool("web.open", "Open a URL in the default browser.", {"url": {"type": "string"}})
 def web_open(url, ctx=None):
+    if not url.lower().startswith(("https://", "http://")):
+        return "Only HTTP(S) links are supported."
     webbrowser.open(url)
     return f"opened {url}"
 

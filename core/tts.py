@@ -1,50 +1,52 @@
-"""Kokoro-82M ONNX (<0.5 GB). Sentences are spoken as soon as the LLM closes them."""
-import re, numpy as np, sounddevice as sd
+"""Interruptible Kokoro output with a playback-clocked level meter."""
+import threading
+import numpy as np
+import sounddevice as sd
 from core.bus import BUS
-
-SENT_END = re.compile(r"(?<=[.!?])\s+")
 
 
 class TTS:
-    def __init__(self, cfg: dict):
-        t = cfg["tts"]
-        self.cfg = t
-        from kokoro_onnx import Kokoro
-        self.engine = Kokoro(t["model_path"], t["voices_path"])
-        BUS.emit("tts", f"kokoro-82m ready · voice {t['voice']}")
+    def __init__(self, cfg):
+        self.cfg = cfg["tts"]
+        self.engine = None
+        self.enabled = True
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.playing = False
 
     def stop(self):
-        """Cut playback immediately (barge-in)."""
-        try:
-            sd.stop()
-        except Exception:
-            pass
+        self.stop_event.set()
 
-    def say(self, text: str):
-        if not text.strip():
+    def say(self, text, cancel=None):
+        if not self.enabled or not text.strip():
             return
-        samples, rate = self.engine.create(
-            text, voice=self.cfg["voice"], speed=self.cfg["speed"], lang="en-us"
-        )
-        BUS.emit("tts", f'speaking "{text[:60]}"')
-        for i in range(0, len(samples), 1024):
-            chunk = samples[i:i + 1024]
-            BUS.emit("level", "", value=float(min(1.0, np.abs(chunk).mean() * 8)))
-        sd.play(samples, rate); sd.wait()
-        BUS.emit("level", "", value=0.05)
-
-    def stream_sentences(self, token_iter, stop=None):
-        """Consume LLM tokens, flush to Kokoro the millisecond a sentence closes."""
-        buf, full = "", ""
-        for tok in token_iter:
-            if stop is not None and stop.is_set():
-                break
-            buf += tok; full += tok
-            if SENT_END.search(buf) or len(buf) > 240:
-                parts = SENT_END.split(buf)
-                for p in parts[:-1]:
-                    self.say(p.strip())
-                buf = parts[-1]
-        if buf.strip() and not (stop is not None and stop.is_set()):
-            self.say(buf.strip())
-        return full
+        with self.lock:
+            self.stop_event.clear()
+            def stopped():
+                return self.stop_event.is_set() or (cancel and cancel.is_set()) or not self.enabled
+            if stopped():
+                return
+            try:
+                if self.engine is None:
+                    from kokoro_onnx import Kokoro
+                    self.engine = Kokoro(self.cfg["model_path"], self.cfg["voices_path"])
+                samples, rate = self.engine.create(text[:450], voice=self.cfg["voice"],
+                                                   speed=self.cfg["speed"], lang="en-us")
+                if stopped():
+                    return
+                self.playing = True
+                with sd.OutputStream(samplerate=rate, channels=1, dtype="float32",
+                                     latency="low") as out:
+                    step = rate // 30
+                    for i in range(0, len(samples), step):
+                        if stopped():
+                            out.abort()
+                            break
+                        chunk = samples[i:i+step].astype("float32")
+                        out.write(chunk)
+                        BUS.emit("level", "", value=float(min(1, np.abs(chunk).mean()*10)), source="out")
+            except Exception as exc:
+                BUS.emit("notice", f"Voice output unavailable: {exc}")
+            finally:
+                self.playing = False
+                BUS.emit("level", "", value=0, source="out")

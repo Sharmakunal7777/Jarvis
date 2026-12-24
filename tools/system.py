@@ -68,7 +68,7 @@ def kill(name, ctx=None):
     import psutil
     n = 0
     for p in psutil.process_iter(["name"]):
-        if p.info["name"] and p.info["name"].lower().startswith(name.lower()):
+        if p.info["name"] and p.info["name"].lower() == name.lower() and p.pid != os.getpid():
             try:
                 p.terminate(); n += 1
             except Exception:

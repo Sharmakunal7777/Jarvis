@@ -36,6 +36,7 @@ def main():
     a = ap.parse_args()
     cfg = yaml.safe_load(open("config.yaml", encoding="utf-8"))
     from core.speaker_id import SpeakerID
+    cfg["speaker_id"]["enrolling"] = True
     spk = SpeakerID(cfg)
     if not spk.encoder:
         print("resemblyzer missing — pip install resemblyzer"); return

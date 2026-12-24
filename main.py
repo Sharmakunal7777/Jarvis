@@ -56,12 +56,15 @@ def full():
     import tools.vision     # noqa: F401
 
     cfg = yaml.safe_load(open("config.yaml", encoding="utf-8"))
-    print("· loading local speech models + Gemini agent tools…")
+    print("Loading local speech models and tools...")
     tts = TTS(cfg)
     rag = DocRAG(cfg)
     learning = Learning(cfg)
     audit = Audit(cfg)
-    proactive = Proactive(cfg, speak=tts.say)
+    def announce(text):
+        BUS.emit("reply", text)
+        tts.say(text)
+    proactive = Proactive(cfg, speak=announce)
     orch = Orchestrator(cfg, AudioInput(cfg), WakeWord(cfg), STT(cfg), LLM(cfg), tts,
                         Memory(cfg), SpeakerID(cfg), Metrics(cfg),
                         rag=rag, learning=learning, proactive=proactive, audit=audit)
@@ -69,7 +72,7 @@ def full():
         threading.Thread(target=rag.index, daemon=True).start()
     for hhmm, line in (cfg.get("proactive", {}).get("routines") or {}).items():
         proactive.schedule_daily(hhmm, line)
-    print(f"· HUD → http://{cfg['server']['host']}:{cfg['server']['port']}")
+    print(f"HUD at http://{cfg['server']['host']}:{cfg['server']['port']}")
     server.start(orch)
 
 
